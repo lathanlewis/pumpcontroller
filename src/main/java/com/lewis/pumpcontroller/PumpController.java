@@ -53,8 +53,8 @@ public class PumpController
         // Add a listener to the pump run state input
         pumpRunState.addListener(new PumpRunStateListener(this));
 
-        // init well pump to on (contactor is NC so set pin to low)
-        pumpPowerSupply.low();
+        // init well pump to on. Our Relay is reversed so setting high disables and keeps the NC contactor connected
+        pumpPowerSupply.high();
     }
 
     protected void pumpOn() {
@@ -116,7 +116,9 @@ public class PumpController
 
     public void maxRunTimeThresholdReached() {
         logger.warn("Well pump has been running longer than: " + maxRunTimeMins + " mins. Locking out.");
-        pumpPowerSupply.high();
+
+        // Our relay is reversed so setting low() disables
+        pumpPowerSupply.low();
 
         WaterApp.sendPushNotification("well pump", "off");
         WaterApp.sendPushNotification("error", "Well pump has been running longer than: \" + maxRunTimeMins + \" mins. Locking out.");

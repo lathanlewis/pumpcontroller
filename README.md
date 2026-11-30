@@ -34,6 +34,8 @@ as just measuring run time length. We instead look for certain conditions:
 FTP the resulting target/pumpcontroller*.jar to raspberry pi (192.168.0.212) /opt/pumpcontroller/target
 
 Postgres password needs to be set for OS env var: PG_PWD.
+ssh: ssh lathanlewis@192.168.0.212 (pwd is old pwd with # plus '!')
+   - logs are in /opt/pumpcontroller/logs
 postgersdb: port 5432, sudo -u postgres psql pumpdb
 
 # Runtime

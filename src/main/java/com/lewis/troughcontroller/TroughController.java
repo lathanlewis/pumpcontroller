@@ -89,8 +89,10 @@ public class TroughController
                 Runnable task = () -> {
                     try {
                         // We've set the max fill time based on worst case filling of the trough plus a buffer. If we've
-                        // exceeded it then we can be pretty sure the float switch is messed up. We therefore lock
-                        // out the fill valve and send an alert so someone can fix it.
+                        // exceeded it then one of two things is true: 1) the float switch is messed up, or 2) we've disabled
+                        // the fill valve via the circuit rocket switch (normal case when trough not being used). We lock
+                        // out the fill valve and send an alert so someone can fix it if case 1). In case 2), the state can
+                        // unlocked by manually moving the float switch up to full and back down to empty.
                         logger.warn("Trough has been filling for too long. Locking out trough: " + name);
                         valveLockout = true;
 
@@ -119,33 +121,21 @@ public class TroughController
                     logger.error("Database error: " + e.getMessage());
                 }
             } else {
-                // Shouldn't need to refill again so soon so expect an error case. Notify of the issue but go ahead
-                // and set a timer to turn back on once the minimum time has passed in case it is not an error. 
-                Runnable task = () -> {
-                    try {
-                        if (troughFillState.isHigh()) {
-                            logger.info("Opening fill valve based on delayed fill timer: " + name);
+                // Shouldn't need to refill again so soon so notify of the issue and lockout
+                logger.warn("Trough " + name + " reporting empty but we just refilled recently. Locking out.");
+                valveLockout = true;
 
-                            // high low is reversed on this relay
-                            troughValve.low();
-
-                            WaterApp.sendPushNotification("trough " + name, "on");
-                        }
-                    } catch (Exception e) {
-                        logger.error("Error executing task: " + e.getMessage());
-                    }
-                };
-                long delayTime = minBetweenFillsMins - elapsedMinutes;
-                delayFillTimer = scheduler.schedule(task, delayTime, TimeUnit.MINUTES);
-
-                logger.warn("Trough " + name + " reporting empty but we just refilled recently. Delaying " + delayTime + " mins.");
-                WaterApp.sendPushNotification("error" + name, "Trough " + name + " reporting empty but we just refilled recently. Delaying " + delayTime + " mins.");
-
+                WaterApp.sendPushNotification("error" + name, "Trough " + name + " reporting empty but we just refilled recently. Locking out.");
             }
         }
     }
 
     protected void troughFull() {
+        // First, go ahead and clear any lockout condition that may be present since this is normal when bringing the trough
+        // back in service (i.e. re-enablign the on/off rocker switch on the circuit).
+        valveLockout = false;
+
+
         logger.info("Trough " + name + " is full. Turning off valve.");
 
         // high low is reversed on this relay
