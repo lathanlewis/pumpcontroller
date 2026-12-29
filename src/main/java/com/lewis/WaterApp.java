@@ -59,12 +59,17 @@ public class WaterApp
 
     // Water trough monitoring and control
     private static final String TROUGH_1_NAME = "upper";
+    // true = this trough's float only trips at the low water level and resets as soon as filling starts,
+    // so the fill valve is run for TIMED_FILL_MINS (from the config table) instead of until the float resets.
+    // false = the float stays active until the trough is full (original behavior).
+    private static final boolean TROUGH_1_TIMED_FILL = true;
     // Trough float switch signals (24V AC) come in on the Sequent 8 HV Digital Input HAT (I2C).
     // Channel numbers match the labels printed on the card (1-8).
     private static final int TROUGH1_INPUT_CHANNEL = 1;
     private static final int PIN_TROUGH1_VALVE      = 25; // GPIO Pin 25 (Physical Pin 22, Col 2, 11 down)
 
     private static final String TROUGH_2_NAME = "lower";
+    private static final boolean TROUGH_2_TIMED_FILL = false; // this float switch reports empty and full
     private static final int TROUGH2_INPUT_CHANNEL = 2;
     private static final int PIN_TROUGH2_VALVE      = 16; // GPIO Pin 16 (Physical Pin 36, col 2, 3rd from bottom)
 
@@ -74,6 +79,7 @@ public class WaterApp
     private int max2HourRunTimeMins;
     private int maxFillTimeMins;
     private int minBetweenFillsMins;
+    private int timedFillMins;
 
     private Connection conn = null;
 
@@ -166,8 +172,16 @@ public class WaterApp
 
 
         new PumpController(conn, maxRunTimeMins, max2HourRunTimeMins, pumpRunState, pumpPowerSupply);
-        new TroughController(TROUGH_1_NAME, maxFillTimeMins, minBetweenFillsMins, conn, inputCard, TROUGH1_INPUT_CHANNEL, trough1Valve);
-        new TroughController(TROUGH_2_NAME, maxFillTimeMins, minBetweenFillsMins, conn, inputCard, TROUGH2_INPUT_CHANNEL, trough2Valve);
+        // A timed fill value of 0 means the float controls the valve. If a trough is set to timed fill but the
+        // config value is missing, it would silently fall back to float mode, so flag it loudly.
+        if ((TROUGH_1_TIMED_FILL || TROUGH_2_TIMED_FILL) && timedFillMins <= 0) {
+            logger.error("A trough is set to timed fill but TIMED_FILL_MINS is missing or not positive in the config table.");
+        }
+        int trough1TimedFillMins = TROUGH_1_TIMED_FILL ? timedFillMins : 0;
+        int trough2TimedFillMins = TROUGH_2_TIMED_FILL ? timedFillMins : 0;
+
+        new TroughController(TROUGH_1_NAME, maxFillTimeMins, minBetweenFillsMins, trough1TimedFillMins, conn, inputCard, TROUGH1_INPUT_CHANNEL, trough1Valve);
+        new TroughController(TROUGH_2_NAME, maxFillTimeMins, minBetweenFillsMins, trough2TimedFillMins, conn, inputCard, TROUGH2_INPUT_CHANNEL, trough2Valve);
         
 
          // Keep us running indefinitely
@@ -277,6 +291,17 @@ public class WaterApp
                 logger.warn("No MIN_BETWEEN_FILLS_MINS");
             }
 
+            pstmt.setString(1, "TIMED_FILL_MINS");
+            rs = pstmt.executeQuery();
+
+            if (rs.next()) {
+                timedFillMins = Integer.parseInt(rs.getString("value")); 
+
+                logger.warn("TIMED_FILL_MINS: " + timedFillMins);
+            } else {
+                logger.warn("No TIMED_FILL_MINS");
+            }
+
         } catch (SQLException e) {
             e.printStackTrace();
         }
@@ -285,6 +310,10 @@ public class WaterApp
 
     public int getMaxRunTimeMins() {
         return maxRunTimeMins;
+    }
+
+    public int getTimedFillMins() {
+        return timedFillMins;
     }
 
     public int getMax2HourRunTimeMins() {
