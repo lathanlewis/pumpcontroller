@@ -11,6 +11,7 @@
   
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
+    <pi4j.version>3.0.3</pi4j.version>
   </properties>
 
   
@@ -27,21 +28,21 @@
     <dependency>
         <groupId>com.pi4j</groupId>
         <artifactId>pi4j-core</artifactId>
-        <version>3.0.3</version>
+        <version>${pi4j.version}</version>
     </dependency>
 
     <!-- https://mvnrepository.com/artifact/com.pi4j/pi4j-plugin-raspberrypi -->
     <dependency>
         <groupId>com.pi4j</groupId>
         <artifactId>pi4j-plugin-raspberrypi</artifactId>
-        <version>3.0.3</version>
+        <version>${pi4j.version}</version>
     </dependency>
 
       <!-- https://mvnrepository.com/artifact/com.pi4j/pi4j-plugin-gpiod -->
     <dependency>
         <groupId>com.pi4j</groupId>
         <artifactId>pi4j-plugin-gpiod</artifactId>
-        <version>3.0.3</version>
+        <version>${pi4j.version}</version>
     </dependency>
 
     <dependency>
@@ -69,6 +70,12 @@
         <artifactId>firebase-admin</artifactId>
         <version>9.4.0</version> <!-- Use the latest version available -->
     </dependency>
+
+    <dependency>
+        <groupId>com.pi4j</groupId>
+        <artifactId>pi4j-plugin-linuxfs</artifactId>
+        <version>${pi4j.version}</version>
+    </dependency>    
 
 
     <dependency>

@@ -22,6 +22,7 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.Notification;
+import com.lewis.inputs.HvInputCard;
 import com.lewis.pumpcontroller.PumpController;
 import com.lewis.troughcontroller.TroughController;
 import com.pi4j.Pi4J;
@@ -41,9 +42,15 @@ public class WaterApp
 
     private static final String FIREBASE_TOPIC = "pump-controller-updates";
 
-    private static final String PG_URL = "jdbc:postgresql://localhost:5432/pumpdb";
+    // socketTimeout (seconds) keeps a stuck query from blocking forever
+    private static final String PG_URL = "jdbc:postgresql://localhost:5432/pumpdb?connectTimeout=10&socketTimeout=30";
     private static final String PG_USER = "postgres";
     private static       String PG_PWD  = null;
+
+    // Sequent 8 HV Digital Input HAT (SM-I-011)
+    private static final int INPUT_CARD_I2C_BUS    = 1;   // /dev/i2c-1
+    private static final int INPUT_CARD_STACK_LEVEL = 0;  // jumper setting on the card (0 = I2C address 0x27)
+    private static final long INPUT_CARD_DEBOUNCE_MS = 5000; // a new input state must persist this long before we act on it
 
     // Pump monitoring and control
     // Pin positions relative to board with pin bank on top right corner
@@ -52,11 +59,13 @@ public class WaterApp
 
     // Water trough monitoring and control
     private static final String TROUGH_1_NAME = "upper";
-    private static final int PIN_TROUGH1_FILL_STATE = 23; // GPIO Pin 23 (Physical Pin 16, Col 2, 8 down)
+    // Trough float switch signals (24V AC) come in on the Sequent 8 HV Digital Input HAT (I2C).
+    // Channel numbers match the labels printed on the card (1-8).
+    private static final int TROUGH1_INPUT_CHANNEL = 1;
     private static final int PIN_TROUGH1_VALVE      = 25; // GPIO Pin 25 (Physical Pin 22, Col 2, 11 down)
 
     private static final String TROUGH_2_NAME = "lower";
-    private static final int PIN_TROUGH2_FILL_STATE = 24; // GPIO Pin 24 (Physical Pin 18, Col 2, 9 down)
+    private static final int TROUGH2_INPUT_CHANNEL = 2;
     private static final int PIN_TROUGH2_VALVE      = 16; // GPIO Pin 16 (Physical Pin 36, col 2, 3rd from bottom)
 
 
@@ -70,9 +79,8 @@ public class WaterApp
 
     private DigitalOutput pumpPowerSupply = null;
     private DigitalInput pumpRunState = null;
-    private DigitalInput trough1FillState = null;
+    private HvInputCard inputCard = null;
     private DigitalOutput trough1Valve = null;
-    private DigitalInput trough2FillState = null;
     private DigitalOutput trough2Valve = null;
 
 
@@ -122,28 +130,14 @@ public class WaterApp
                 .provider("gpiod-digital-input")
                 .build());
 
-        // Create our Water Trough inputs and outputs
-        trough1FillState = pi4j.create(DigitalInput.newConfigBuilder(pi4j)
-                .id("trough1FillState")
-                .address(PIN_TROUGH1_FILL_STATE) 
-                .pull(PullResistance.PULL_DOWN) // No signal means trough is full
-                .debounce(Long.valueOf(500000)) // 500ms
-                .provider("gpiod-digital-input")
-                .build());
+        // Create our Water Trough inputs (HV input card over I2C) and outputs (valve relays on GPIO)
+        inputCard = new HvInputCard(pi4j, INPUT_CARD_I2C_BUS, INPUT_CARD_STACK_LEVEL, INPUT_CARD_DEBOUNCE_MS);
 
         trough1Valve = pi4j.create(DigitalOutput.newConfigBuilder(pi4j)
                 .id("trough1Valve")
                 .address(PIN_TROUGH1_VALVE) 
                 .provider("gpiod-digital-output")
                 .initial(DigitalState.HIGH) // High means the relay is off
-                .build());
-
-        trough2FillState = pi4j.create(DigitalInput.newConfigBuilder(pi4j)
-                .id("trough2FillState")
-                .address(PIN_TROUGH2_FILL_STATE) 
-                .pull(PullResistance.PULL_DOWN) // No signal means trough is full
-                .debounce(Long.valueOf(500000)) // 500ms
-                .provider("gpiod-digital-input")
                 .build());
 
         trough2Valve = pi4j.create(DigitalOutput.newConfigBuilder(pi4j)
@@ -161,6 +155,8 @@ public class WaterApp
             
             FirebaseOptions options = new FirebaseOptions.Builder()
             .setCredentials(GoogleCredentials.fromStream(serviceAccount))
+            .setConnectTimeout(10000)
+            .setReadTimeout(15000)
             .build();
 
             FirebaseApp.initializeApp(options);
@@ -170,8 +166,8 @@ public class WaterApp
 
 
         new PumpController(conn, maxRunTimeMins, max2HourRunTimeMins, pumpRunState, pumpPowerSupply);
-        new TroughController(TROUGH_1_NAME, maxFillTimeMins, minBetweenFillsMins, conn, trough1FillState, trough1Valve);
-        new TroughController(TROUGH_2_NAME, maxFillTimeMins, minBetweenFillsMins, conn, trough2FillState, trough2Valve);
+        new TroughController(TROUGH_1_NAME, maxFillTimeMins, minBetweenFillsMins, conn, inputCard, TROUGH1_INPUT_CHANNEL, trough1Valve);
+        new TroughController(TROUGH_2_NAME, maxFillTimeMins, minBetweenFillsMins, conn, inputCard, TROUGH2_INPUT_CHANNEL, trough2Valve);
         
 
          // Keep us running indefinitely
@@ -182,6 +178,7 @@ public class WaterApp
         } catch (InterruptedException e) {}
 
         scheduler.shutdown();
+        inputCard.close();
         pi4j.shutdown();
     }
 
@@ -196,7 +193,12 @@ public class WaterApp
                             .build())
                     .build();
 
+            long start = System.nanoTime();
             FirebaseMessaging.getInstance().send(message);
+            long ms = (System.nanoTime() - start) / 1_000_000;
+            if (ms > 2000) {
+                logger.warn("Push notification '" + name + "' took " + ms + " ms");
+            }
 
         // // Step 1: Build the notification visual content
         // Notification notification = Notification.builder()
@@ -217,7 +219,9 @@ public class WaterApp
             // String response = FirebaseMessaging.getInstance().send(message);
             // System.out.println("Successfully sent message: " + response);
         } catch (FirebaseMessagingException e) {
-            System.err.println("Error sending FCM message: " + e.getMessage());
+            logger.error("Error sending FCM message '" + name + " " + state + "': " + e.getMessage());
+        } catch (Exception e) {
+            logger.error("Unexpected error sending push notification '" + name + " " + state + "': " + e.getMessage(), e);
         }
     }
 

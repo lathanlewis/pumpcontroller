@@ -15,7 +15,7 @@ as just measuring run time length. We instead look for certain conditions:
 * Minor/Pinhole Leak: In this scenario there is a small leak that has a negligible effect on consumption rate and therefore is hard to detect. We do not try to handle this scenario at this point.
 
 # Implementation
-* Raspberry Pi 3 running Ubuntu 25.04, pinout: https://vilros.com/pages/raspberry-pi-3-pinout?srsltid=AfmBOoqhupbA2xsf37N1qwRffkfjB3x1ktasjpo0Kr82Q_Mipk-3zkY-
+* Raspberry Pi 3b running Ubuntu 25.04, pinout: https://vilros.com/pages/raspberry-pi-3-pinout?srsltid=AfmBOoqhupbA2xsf37N1qwRffkfjB3x1ktasjpo0Kr82Q_Mipk-3zkY-
 * Logs all pump on/off events to a local Postgres DB. Initial intent was to leverage TimescaleDB (sitting on top of Postgres) but compiling it to run on Arm is a lot of overhead. More importantly, reading/writing a lot of data to a micro SD card will cause the card to fail eventually. Decision is to instead just record key events (e.g. pump on/off timestamps) in the DB and maintain state in memory. State is recreated from the DB on initial load (e.g. reads last 24 hours of info) and is available for querying/reporting.
 * Monitors for a Major Leak by comparing the current run time length to a max threshold.
 * Monitors for a Branch/Appliance leak by comparing total run time over a period of time.
@@ -27,6 +27,11 @@ as just measuring run time length. We instead look for certain conditions:
 * 24v AC coil 40A 2-pole contactor for disabling well pump, normally closed so pump still works if control circuit dies, hard to find nc, have to use lighting contactor (see amazon history: 32Amp 4 Pole NC Normally Closed, Lighting Contactor 24VAC Coil 934024 40A)
 * 3.3v relay for driving 24v AC to irrigation valves and pump contactor (amazon history)
 * 24v AC relay powering 3.3v load to indicate when float sensors engage/disengage (amazon history)
+   - Note: this relay's coil burned out (destroying the AC transformer which now has a fuse)
+* Replaced above relay with a Sequent 8 input optocoupler [hat](https://sequentmicrosystems.com/products/eight-hv-digital-inputs-for-raspberry-pi). Channel 1 is valve1, Channel 2 is valve2. Looking at it from the front with pins lining up on right hand side of raspberry pi (straight above the raspbery pi pins), the channels start at 1 at the top right and go counter clockwise, the LV (low voltage) terminal per input is on the right, common is in the middle, HV on left, this reverses for bottom row. It does not matter which AC wire goes to COM vs LV. In theory could use this instead of the dedicated optocoupler for the 110/220 sensing for the pump but since we already have the other one, we keep it. 
+   - Have to use a 4.7kohm resistor across common and LV inputs on card, otherwise one pair of wires induces voltage on the other within the multi-cable wire. The electric fence is also introducing noise so a 5s debounce timer is used to filter
+   that out.
+   - 8inputs sequent utility installed in ~/, seems to read AC inputs based on AC cycle so sometimes on, sometimes off, if run multiple times on same channel then should see on/off cycle for on, always off if truly off: 8inputs 0 read 1, 0 is static for the card stack, 1 is channel
 
 # Build
 > mvn package

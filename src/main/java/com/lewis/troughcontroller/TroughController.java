@@ -14,53 +14,62 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.lewis.WaterApp;
-import com.pi4j.io.gpio.digital.DigitalInput;
+import com.lewis.inputs.HvInputCard;
 import com.pi4j.io.gpio.digital.DigitalOutput;
 
 /**
- * 
- *
+ * Controls the fill valve for one water trough. The float switch signal (24V AC when the trough is
+ * empty) is read through one channel of the Sequent HV input card.
  */
 public class TroughController 
 {
     private static final Logger logger = LogManager.getLogger(TroughController.class);
 
     private Connection conn = null;
-    private DigitalInput troughFillState = null;
+    private HvInputCard inputCard = null;
+    private int inputChannel = 0;
     private DigitalOutput troughValve = null;
     private LocalDateTime lastValveOpenTS = null;
     private String name = null;
     private int maxFillTimeMins = 0;
     private int minBetweenFillsMins = 0;
-    private boolean valveLockout = false;
+    private volatile boolean valveLockout = false;
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
     private ScheduledFuture maxFillTimeTimer = null;
     private ScheduledFuture delayFillTimer = null;
 
-    public TroughController(String name, int maxFillTimeMins, int minBetweenFillsMins, Connection conn, DigitalInput troughFillState, DigitalOutput troughValve) {
+    public TroughController(String name, int maxFillTimeMins, int minBetweenFillsMins, Connection conn,
+                            HvInputCard inputCard, int inputChannel, DigitalOutput troughValve) {
         this.name = name;
         this.maxFillTimeMins = maxFillTimeMins;
         this.minBetweenFillsMins = minBetweenFillsMins;
         this.conn = conn;
-        this.troughFillState = troughFillState;
+        this.inputCard = inputCard;
+        this.inputChannel = inputChannel;
         this.troughValve = troughValve;
 
-        // Add listeners to our trough fill state inputs
-        this.troughFillState.addListener(new TroughFillStateListener(this));
+        // Listen for float switch changes. An active input (24V present) means the trough is empty.
+        this.inputCard.addListener(inputChannel, active -> {
+            if (active) {
+                troughEmpty();
+            } else {
+                troughFull();
+            }
+        });
 
         // If the trough is empty, go ahead and fill it up. Otherwise default our valve to off.
-        if (this.troughFillState.isHigh()) {
+        if (this.inputCard.isActive(inputChannel)) {
             troughEmpty();
         } else {
-                // high low is reversed on this relay
+            // high low is reversed on this relay
             logger.info("Trough " + name + " is full on initialization. Defaulting valve to off.");
             troughValve.high();
         }
 
     }
 
-    protected void troughEmpty() {
+    protected synchronized void troughEmpty() {
         // Make sure we haven't locked out the valve due to an error condition first.
         if (! valveLockout) {
             logger.info("Trough " + name + " is empty.");
@@ -130,10 +139,12 @@ public class TroughController
         }
     }
 
-    protected void troughFull() {
-        // First, go ahead and clear any lockout condition that may be present since this is normal when bringing the trough
-        // back in service (i.e. re-enablign the on/off rocker switch on the circuit).
+    protected synchronized void troughFull() {
+        // We allow a lockout condition to be cleared by moving the float switch to full. This is useful when putting
+        // the trough back in service after disabling via the rocker switch (which causes the max fill timer to pop and 
+        // lockout the valve). 
         valveLockout = false;
+        lastValveOpenTS =  null; 
 
 
         logger.info("Trough " + name + " is full. Turning off valve.");
